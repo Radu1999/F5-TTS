@@ -185,10 +185,10 @@ def transcribe(ref_audio, language=None):
 # load model checkpoint for inference
 
 
-def load_checkpoint(model, ckpt_path, device: str, dtype=None, use_ema=False):
+def load_checkpoint(model, ckpt_path, device: str, dtype=None, use_ema=True):
     if dtype is None:
         dtype = (
-            torch.float32
+            torch.float16
             if "cuda" in device
             and torch.cuda.get_device_properties(device).major >= 7
             and not torch.cuda.get_device_name().endswith("[ZLUDA]")
@@ -207,25 +207,38 @@ def load_checkpoint(model, ckpt_path, device: str, dtype=None, use_ema=False):
     if use_ema:
         if ckpt_type == "safetensors":
             checkpoint = {"ema_model_state_dict": checkpoint}
-        checkpoint["model_state_dict"] = {
-            k.replace("ema_model.", ""): v
-            for k, v in checkpoint["ema_model_state_dict"].items()
-            if k not in ["initted", "step"]
-        }
+        if "ema_model_state_dict" in checkpoint:
+            state_dict = {
+                k.replace("ema_model.", ""): v
+                for k, v in checkpoint["ema_model_state_dict"].items()
+                if k not in ["initted", "update", "step"]
+            }
+        else:
+            print("Warning: ema_model_state_dict not found in checkpoint; falling back to model_state_dict.")
+            state_dict = checkpoint["model_state_dict"]
 
         # patch for backward compatibility, 305e3ea
         for key in ["mel_spec.mel_stft.mel_scale.fb", "mel_spec.mel_stft.spectrogram.window"]:
-            if key in checkpoint["model_state_dict"]:
-                del checkpoint["model_state_dict"][key]
-
-        model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+            if key in state_dict:
+                del state_dict[key]
     else:
         if ckpt_type == "safetensors":
             checkpoint = {"model_state_dict": checkpoint}
-        model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+        state_dict = checkpoint["model_state_dict"]
+
+    missing, unexpected = model.load_state_dict(state_dict, strict=False)
+    non_adapter_missing = [k for k in missing if not k.startswith("transformer.language_module.")]
+    if non_adapter_missing or unexpected:
+        raise RuntimeError(
+            f"Error(s) in loading state_dict for {model.__class__.__name__}: "
+            f"missing={non_adapter_missing}, unexpected={unexpected}"
+        )
+    if missing:
+        print("Warning: checkpoint does not contain language_module weights; loaded base backbone weights only.")
 
     del checkpoint
-    torch.cuda.empty_cache()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     return model.to(device)
 
@@ -270,7 +283,7 @@ def load_model(
 
     dtype = torch.float32 if mel_spec_type == "bigvgan" else None
     model = load_checkpoint(model, ckpt_path, device, dtype=dtype, use_ema=use_ema)
-    
+
     # Set model to evaluation mode for inference
     model.eval()
 
@@ -408,6 +421,8 @@ def infer_process(
         print(f"gen_text {i}", gen_text)
     print("\n")
 
+    if show_info is not None:
+        show_info(f"Generating audio in {len(gen_text_batches)} batches...")
     return next(
         infer_batch_process(
             (audio, sr),

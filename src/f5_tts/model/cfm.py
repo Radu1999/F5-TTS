@@ -98,7 +98,6 @@ class CFM(nn.Module):
         duplicate_test=False,
         t_inter=0.1,
         edit_mask=None,
-        step=None,
     ):
         self.eval()
         # raw wave
@@ -165,7 +164,7 @@ class CFM(nn.Module):
 
             # predict flow (cond)
             if cfg_strength < 1e-5:
-                pred, _, _ = self.transformer(
+                pred = self.transformer(
                     x=x,
                     cond=step_cond,
                     text=text,
@@ -178,7 +177,7 @@ class CFM(nn.Module):
                 return pred
 
             # predict flow (cond and uncond), for classifier-free guidance
-            pred_cfg, _, _ = self.transformer(
+            pred_cfg = self.transformer(
                 x=x,
                 cond=step_cond,
                 text=text,
@@ -241,6 +240,7 @@ class CFM(nn.Module):
             inp = self.mel_spec(inp)
             inp = inp.permute(0, 2, 1)
             assert inp.shape[-1] == self.num_channels
+
         batch, seq_len, dtype, device, _σ1 = *inp.shape[:2], inp.dtype, self.device, self.sigma
 
         # handle text as string
@@ -289,8 +289,9 @@ class CFM(nn.Module):
             drop_text = True
         else:
             drop_text = False
+
         # apply mask will use more memory; might adjust batchsize or batchsampler long sequence threshold
-        pred, _, _ = self.transformer(
+        pred = self.transformer(
             x=φ, cond=cond, text=text, time=time, drop_audio_cond=drop_audio_cond, drop_text=drop_text, mask=mask
         )
 

@@ -1,13 +1,17 @@
-import torch
 import matplotlib
-matplotlib.use('Agg')  # Use non-interactive backend
+import torch
+
+
+matplotlib.use("Agg")  # Use non-interactive backend
 import matplotlib.pyplot as plt
 import numpy as np
 from safetensors.torch import load_file
-from f5_tts.model import CFM, DiT
-from f5_tts.model.utils import get_tokenizer
-from f5_tts.model.dataset import load_dataset, collate_fn
 from torch.utils.data import DataLoader
+
+from f5_tts.model import CFM, DiT
+from f5_tts.model.dataset import collate_fn, load_dataset
+from f5_tts.model.utils import get_tokenizer
+
 
 nfe_step = 32  # 16, 32
 cfg_strength = 2.0
@@ -39,14 +43,14 @@ model_cfg = dict(
     conv_layers=4,
 )
 
-vocab_char_map, vocab_size = get_tokenizer('Emilia_ZH_EN', 'pinyin')
+vocab_char_map, vocab_size = get_tokenizer("Emilia_ZH_EN", "pinyin")
 model_pre = CFM(
     transformer=model_cls(**model_cfg, text_num_embeds=vocab_size, mel_dim=n_mel_channels),
     mel_spec_kwargs=mel_spec_kwargs,
     vocab_char_map=vocab_char_map,
 )
 
-checkpoint_pre = load_file('ckpts/ro_tts_lang_mod/pretrained_model_1250000.safetensors')
+checkpoint_pre = load_file("ckpts/ro_tts_lang_mod/pretrained_model_1250000.safetensors")
 checkpoint_pre = {"ema_model_state_dict": checkpoint_pre}
 
 checkpoint_pre["model_state_dict"] = {
@@ -54,20 +58,20 @@ checkpoint_pre["model_state_dict"] = {
     for k, v in checkpoint_pre["ema_model_state_dict"].items()
     if k not in ["initted", "update", "step"]
 }
-model_pre.load_state_dict(checkpoint_pre['model_state_dict'], strict=False)
+model_pre.load_state_dict(checkpoint_pre["model_state_dict"], strict=False)
 
 
-vocab_char_map, vocab_size = get_tokenizer('ro_tts', 'pinyin')
+vocab_char_map, vocab_size = get_tokenizer("ro_tts", "pinyin")
 model_ft = CFM(
     transformer=model_cls(**model_cfg, text_num_embeds=vocab_size, mel_dim=n_mel_channels),
     mel_spec_kwargs=mel_spec_kwargs,
     vocab_char_map=vocab_char_map,
 )
-checkpoint_ft = torch.load('ckpts/ro_tts_lang_mod/model_last.pt')
-model_ft.load_state_dict(checkpoint_ft['model_state_dict'], strict=False)
+checkpoint_ft = torch.load("ckpts/ro_tts_lang_mod/model_last.pt", map_location="cpu", weights_only=True)
+model_ft.load_state_dict(checkpoint_ft["model_state_dict"], strict=False)
 
 
-dataset = load_dataset('ro_tts')
+dataset = load_dataset("ro_tts")
 print(dataset[0])
 
 dataloader = DataLoader(
@@ -86,9 +90,7 @@ mel_spec = batch["mel"].permute(0, 2, 1)
 mel_lengths = batch["mel_lengths"]
 
 ref_audio_len = mel_lengths[0]
-infer_text = [
-    text_inputs[0] + ([" "] if isinstance(text_inputs[0], list) else " ") + text_inputs[0]
-]
+infer_text = [text_inputs[0] + ([" "] if isinstance(text_inputs[0], list) else " ") + text_inputs[0]]
 
 # Sample from pre-trained model
 generated, trajectory = model_pre.sample(
@@ -123,26 +125,26 @@ fig, axes = plt.subplots(2, 3, figsize=(20, 10))
 
 # Plot reference mel spectrogram (full reference from dataset)
 ref_mel_np = ref_mel_spec[0].cpu().numpy()
-im1 = axes[0, 0].imshow(ref_mel_np, aspect='auto', origin='lower', cmap='viridis')
-axes[0, 0].set_title('Reference Mel Spectrogram (Full)')
-axes[0, 0].set_xlabel('Time')
-axes[0, 0].set_ylabel('Mel Channels')
+im1 = axes[0, 0].imshow(ref_mel_np, aspect="auto", origin="lower", cmap="viridis")
+axes[0, 0].set_title("Reference Mel Spectrogram (Full)")
+axes[0, 0].set_xlabel("Time")
+axes[0, 0].set_ylabel("Mel Channels")
 plt.colorbar(im1, ax=axes[0, 0])
 
 # Plot only the generated parts for comparison (pre-trained)
 gen_mel_np = gen_mel_spec[0].cpu().numpy()
-im4 = axes[1, 0].imshow(gen_mel_np, aspect='auto', origin='lower', cmap='viridis')
-axes[1, 0].set_title('Generated (Pre-trained)')
-axes[1, 0].set_xlabel('Time')
-axes[1, 0].set_ylabel('Mel Channels')
+im4 = axes[1, 0].imshow(gen_mel_np, aspect="auto", origin="lower", cmap="viridis")
+axes[1, 0].set_title("Generated (Pre-trained)")
+axes[1, 0].set_xlabel("Time")
+axes[1, 0].set_ylabel("Mel Channels")
 plt.colorbar(im4, ax=axes[1, 0])
 
 # Plot only the generated parts for comparison (fine-tuned)
 gen_mel_ft_np = gen_mel_spec_ft[0].cpu().numpy()
-im5 = axes[1, 1].imshow(gen_mel_ft_np, aspect='auto', origin='lower', cmap='viridis')
-axes[1, 1].set_title('Generated (Fine-tuned)')
-axes[1, 1].set_xlabel('Time')
-axes[1, 1].set_ylabel('Mel Channels')
+im5 = axes[1, 1].imshow(gen_mel_ft_np, aspect="auto", origin="lower", cmap="viridis")
+axes[1, 1].set_title("Generated (Fine-tuned)")
+axes[1, 1].set_xlabel("Time")
+axes[1, 1].set_ylabel("Mel Channels")
 plt.colorbar(im5, ax=axes[1, 1])
 
 # Plot trajectory comparison as vector field
@@ -155,32 +157,38 @@ if trajectory is not None and trajectory_ft is not None:
         trajectory_norms = np.linalg.norm(trajectory_np[:, 0, :, :], axis=(1, 2))
         trajectory_ft_norms = np.linalg.norm(trajectory_ft_np[:, 0, :, :], axis=(1, 2))
 
-        axes[1, 2].plot(trajectory_norms, label='Pre-trained', alpha=0.8, linewidth=2)
-        axes[1, 2].plot(trajectory_ft_norms, label='Fine-tuned', alpha=0.8, linewidth=2)
-        axes[1, 2].set_title('Trajectory Norm Comparison')
-        axes[1, 2].set_xlabel('Sampling Step')
-        axes[1, 2].set_ylabel('L2 Norm')
+        axes[1, 2].plot(trajectory_norms, label="Pre-trained", alpha=0.8, linewidth=2)
+        axes[1, 2].plot(trajectory_ft_norms, label="Fine-tuned", alpha=0.8, linewidth=2)
+        axes[1, 2].set_title("Trajectory Norm Comparison")
+        axes[1, 2].set_xlabel("Sampling Step")
+        axes[1, 2].set_ylabel("L2 Norm")
         axes[1, 2].legend()
         axes[1, 2].grid(True, alpha=0.3)
     else:
         # If trajectory has different shape, plot what we can
-        axes[1, 2].plot(trajectory_np.flatten()[:1000], label='Pre-trained', alpha=0.8)
-        axes[1, 2].plot(trajectory_ft_np.flatten()[:1000], label='Fine-tuned', alpha=0.8)
-        axes[1, 2].set_title('Trajectory Values Comparison')
-        axes[1, 2].set_xlabel('Index')
-        axes[1, 2].set_ylabel('Value')
+        axes[1, 2].plot(trajectory_np.flatten()[:1000], label="Pre-trained", alpha=0.8)
+        axes[1, 2].plot(trajectory_ft_np.flatten()[:1000], label="Fine-tuned", alpha=0.8)
+        axes[1, 2].set_title("Trajectory Values Comparison")
+        axes[1, 2].set_xlabel("Index")
+        axes[1, 2].set_ylabel("Value")
         axes[1, 2].legend()
         axes[1, 2].grid(True)
 else:
-    axes[1, 2].text(0.5, 0.5, 'No trajectory data available',
-                    horizontalalignment='center', verticalalignment='center', transform=axes[1, 2].transAxes)
-    axes[1, 2].set_title('Trajectory Comparison')
+    axes[1, 2].text(
+        0.5,
+        0.5,
+        "No trajectory data available",
+        horizontalalignment="center",
+        verticalalignment="center",
+        transform=axes[1, 2].transAxes,
+    )
+    axes[1, 2].set_title("Trajectory Comparison")
 
 plt.tight_layout()
 
 # Save the figure instead of showing it to avoid display issues
 try:
-    plt.savefig('mel_spectrograms_comparison_ood.png', dpi=300, bbox_inches='tight')
+    plt.savefig("mel_spectrograms_comparison.png", dpi=300, bbox_inches="tight")
     print("✅ Plot saved as 'mel_spectrograms_comparison.png'")
     print("📁 Plot saved to file since using non-interactive backend")
 except Exception as e:
@@ -199,4 +207,3 @@ if trajectory is not None:
 if trajectory_ft is not None:
     print(f"Trajectory shape (fine-tuned): {trajectory_ft.shape}")
 print(f"Reference audio length: {ref_audio_len}")
-

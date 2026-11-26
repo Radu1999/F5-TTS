@@ -21,78 +21,98 @@ from f5_tts.model.modules import (
     DiTBlock,
     TimestepEmbedding,
     get_pos_embed_indices,
-    precompute_freqs_cis
+    precompute_freqs_cis,
 )
 
-from f5_tts.model.utils import (
-    list_str_to_idx,
-    list_str_to_tensor,
-    exists
-)
+
+def _strip_switch_tokens(text: torch.Tensor, seq_len: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """Shift token ids by +1 (pad -1 -> 0, switch '~' -2 -> -1), strip switch markers,
+    and return (tokens, switch_cumsum) both padded/curtailed to (batch, seq_len).
+
+    switch_cumsum == 0 marks the default (Romanian) region;
+    switch_cumsum == 1 marks the switched (English) region inside ~...~.
+    """
+    text = text + 1  # use 0 as filler token; -1 marks '~' language switch
+    switch_lang = text == -1
+    switch_cumsum = switch_lang.cumsum(dim=1) % 2
+
+    batch = text.shape[0]
+    if not switch_lang.any():
+        text = text[:, :seq_len]
+        switch_cumsum = switch_cumsum[:, :seq_len]
+        pad_len = seq_len - text.shape[1]
+        if pad_len > 0:
+            text = F.pad(text, (0, pad_len), value=0)
+            switch_cumsum = F.pad(switch_cumsum, (0, pad_len), value=0)
+        return text, switch_cumsum
+
+    out_text = text.new_zeros((batch, seq_len))
+    out_switch = switch_cumsum.new_zeros((batch, seq_len))
+    for i in range(batch):
+        keep = ~switch_lang[i]
+        row_text = text[i, keep][:seq_len]
+        row_switch = switch_cumsum[i, keep][:seq_len]
+        n = row_text.shape[0]
+        out_text[i, :n] = row_text
+        out_switch[i, :n] = row_switch
+    return out_text, out_switch
 
 
 class LanguageModule(nn.Module):
-    def __init__(self, text_num_embeds=256, text_dim=None, conv_mult=2, conv_layers=4,
-                 mask_padding=True, embeddings=None):
+    """Input-level adapter that extends F5-TTS to Romanian (arXiv:2512.12297).
+
+    A trainable character embedding matrix (initialized from the frozen F5-TTS
+    embedding) followed by a stack of ConvNeXt-V2 blocks modeling character
+    co-dependencies as a soft letter-to-sound layer.
+    """
+
+    def __init__(
+        self,
+        text_num_embeds=256,
+        text_dim=None,
+        conv_mult=2,
+        conv_layers=4,
+        mask_padding=True,
+        embeddings=None,
+    ):
         super().__init__()
-        self.text_blocks = nn.Sequential(
-            *[ConvNeXtV2Block(text_dim, text_dim * conv_mult) for _ in range(conv_layers)]
-        )
+        self.text_blocks = nn.Sequential(*[ConvNeXtV2Block(text_dim, text_dim * conv_mult) for _ in range(conv_layers)])
         if embeddings is None:
             self.text_embed = nn.Embedding(text_num_embeds + 1, text_dim)
         else:
             self.text_embed = embeddings
         self.mask_padding = mask_padding
 
-    def forward(self, text: torch.Tensor, seq_len: int):  # text: (b, nt)
-        # shift filler tokens
-        text = text + 1  # use 0 as filler token. preprocess of batch pad -1
-        switch_lang = text == -1
-        switch_cumsum = switch_lang.cumsum(dim=1) % 2  # Calculate before removing tokens
-
-        # remove -1 tokens but keep switch_cumsum aligned
-        text = text[~switch_lang].reshape(text.shape[0], -1)
-        switch_cumsum = switch_cumsum[~switch_lang].reshape(text.shape[0], -1)
-
-        # curtail if too long
-        text = text[:, :seq_len]
-        switch_cumsum = switch_cumsum[:, :seq_len]
-
-        batch, text_len = text.shape[0], text.shape[1]
-
-        # pad to seq_len
-        source_text = F.pad(text, (0, seq_len - text_len), value=0)
-        switch_cumsum = F.pad(switch_cumsum, (0, seq_len - text_len), value=0)
+    def forward(self, text: torch.Tensor, seq_len: int) -> torch.Tensor:  # text: (b, nt)
+        source_text, switch_cumsum = _strip_switch_tokens(text, seq_len)
+        # Feed a neutral placeholder id in switched (English) spans
         source_text = source_text.masked_fill(switch_cumsum.bool(), 1)
 
-        # build mask
-        if self.mask_padding:
-            text_mask = source_text == 0
+        text_mask = source_text == 0 if self.mask_padding else None
+
+        x = self.text_embed(source_text)
+        if text_mask is not None:
+            mask_expanded = text_mask.unsqueeze(-1).expand(-1, -1, x.size(-1))
+            x = x.masked_fill(mask_expanded, 0.0)
+            for block in self.text_blocks:
+                x = block(x)
+                x = x.masked_fill(mask_expanded, 0.0)
         else:
-            text_mask = torch.zeros_like(source_text, dtype=torch.bool)
+            x = self.text_blocks(x)
 
-        # embed
-        text = self.text_embed(source_text)
-        text = text.masked_fill(text_mask.unsqueeze(-1).expand(-1, -1, text.size(-1)), 0.0)
-        for block in self.text_blocks:
-            text = block(text)
-            text = text.masked_fill(text_mask.unsqueeze(-1).expand(-1, -1, text.size(-1)), 0.0)
-
-        return text, None, None
+        return x
 
     def set_emb(self, embeddings):
         self.text_embed = embeddings
+
+
+# Text embedding
 
 
 class TextEmbedding(nn.Module):
     def __init__(self, text_num_embeds, text_dim, mask_padding=True, conv_layers=0, conv_mult=2):
         super().__init__()
         self.text_embed = nn.Embedding(text_num_embeds + 1, text_dim)  # use 0 as filler token
-        
-        # Initialize with slightly better initialization for pronunciation
-        with torch.no_grad():
-            # Use Xavier initialization for better gradient flow
-            nn.init.xavier_uniform_(self.text_embed.weight, gain=0.8)
 
         self.mask_padding = mask_padding  # mask filler and batch padding tokens or not
 
@@ -107,44 +127,27 @@ class TextEmbedding(nn.Module):
             self.extra_modeling = False
 
     def forward(self, text: int["b nt"], seq_len, text_embed=None, drop_text=False):  # noqa: F722
-        # Mark switch positions (-1) before removing them
-        text = text + 1
-        switch_lang = text == -1
-        switch_cumsum = switch_lang.cumsum(dim=1) % 2  # Calculate before removing tokens
+        text, switch_cumsum = _strip_switch_tokens(text, seq_len)
+        batch = text.shape[0]
 
-        # Remove -1 tokens but keep the switch_cumsum for remaining tokens
-        text = text[~switch_lang].reshape(text.shape[0], -1)
-        switch_cumsum = switch_cumsum[~switch_lang].reshape(text.shape[0], -1)
-
-        text = text[:, :seq_len]  # curtail if character tokens are more than the mel spec tokens
-        switch_cumsum = switch_cumsum[:, :seq_len]  # curtail switch_cumsum too
-
-        batch, text_len = text.shape[0], text.shape[1]
-        text = F.pad(text, (0, seq_len - text_len), value=0)
-        switch_cumsum = F.pad(switch_cumsum, (0, seq_len - text_len), value=0)
-
-        # Drop text if configured
-        if drop_text:
+        if drop_text:  # cfg for text
             text = torch.zeros_like(text)
 
-        # Mask for padding
         text_mask = text == 0 if self.mask_padding else None
+        text_embedded_en = self.text_embed(text)  # b n -> b n d
 
-        # Embed
-        switch_cumsum = switch_cumsum.unsqueeze(-1)  # [batch, seq_len, 1]
-        text_embedded_en = self.text_embed(text)
-        text_embedded_lang = text_embed
+        if text_embed is not None and not drop_text:
+            # switch_cumsum == 0: Romanian (language adapter); switch_cumsum == 1: English (frozen embedding)
+            out = torch.where(
+                switch_cumsum.unsqueeze(-1).bool(),
+                text_embedded_en,
+                text_embed,
+            )
+        else:
+            out = text_embedded_en
 
-        # Select embeddings based on mask
-        # -1 tokens mean English, so switch_cumsum tracks English vs language regions
-        # switch_cumsum == 1 means we're in an English region, == 0 means language region
-        out = torch.where(
-            switch_cumsum.bool(),
-            text_embedded_lang,     # when switch_cumsum is 1 (English region), use English embeddings
-            text_embedded_lang if text_embedded_lang is not None else text_embedded_en,   # when switch_cumsum is 0 (language region), use language embeddings
-        )  # [batch, seq_len, emb_dim]
-
-        out = out.masked_fill(text_mask.unsqueeze(-1).expand(-1, -1, out.size(-1)), 0.0)
+        if text_mask is not None:
+            out = out.masked_fill(text_mask.unsqueeze(-1).expand(-1, -1, out.size(-1)), 0.0)
 
         # possible extra modeling
         if self.extra_modeling:
@@ -156,10 +159,11 @@ class TextEmbedding(nn.Module):
 
             # convnextv2 blocks
             if self.mask_padding:
-                out = out.masked_fill(text_mask.unsqueeze(-1).expand(-1, -1, out.size(-1)), 0.0)
+                mask_expanded = text_mask.unsqueeze(-1).expand(-1, -1, out.size(-1))
+                out = out.masked_fill(mask_expanded, 0.0)
                 for block in self.text_blocks:
                     out = block(out)
-                    out = out.masked_fill(text_mask.unsqueeze(-1).expand(-1, -1, out.size(-1)), 0.0)
+                    out = out.masked_fill(mask_expanded, 0.0)
             else:
                 out = self.text_blocks(out)
 
@@ -175,8 +179,7 @@ class InputEmbedding(nn.Module):
         self.proj = nn.Linear(mel_dim * 2 + text_dim, out_dim)
         self.conv_pos_embed = ConvPositionEmbedding(dim=out_dim)
 
-    def forward(self, x: float["b n d"], cond: float["b n d"], text_embed: float["b n d"],
-                drop_audio_cond=False):  # noqa: F722
+    def forward(self, x: float["b n d"], cond: float["b n d"], text_embed: float["b n d"], drop_audio_cond=False):  # noqa: F722
         if drop_audio_cond:  # cfg for cond audio
             cond = torch.zeros_like(cond)
 
@@ -190,32 +193,34 @@ class InputEmbedding(nn.Module):
 
 class DiT(nn.Module):
     def __init__(
-            self,
-            *,
-            dim,
-            depth=8,
-            heads=8,
-            dim_head=64,
-            dropout=0.1,
-            ff_mult=4,
-            mel_dim=100,
-            text_num_embeds=256,
-            text_dim=None,
-            text_mask_padding=True,
-            qk_norm=None,
-            conv_layers=0,
-            pe_attn_head=None,
-            attn_backend="torch",  # "torch" | "flash_attn"
-            attn_mask_enabled=False,
-            long_skip_connection=False,
-            checkpoint_activations=False,
+        self,
+        *,
+        dim,
+        depth=8,
+        heads=8,
+        dim_head=64,
+        dropout=0.1,
+        ff_mult=4,
+        mel_dim=100,
+        text_num_embeds=256,
+        text_dim=None,
+        text_mask_padding=True,
+        qk_norm=None,
+        conv_layers=0,
+        pe_attn_head=None,
+        attn_backend="torch",  # "torch" | "flash_attn"
+        attn_mask_enabled=False,
+        long_skip_connection=False,
+        checkpoint_activations=False,
     ):
         super().__init__()
 
         self.time_embed = TimestepEmbedding(dim)
-        self.language_module = LanguageModule(text_num_embeds=text_num_embeds, text_dim=text_dim)
         if text_dim is None:
             text_dim = mel_dim
+        self.language_module = LanguageModule(
+            text_num_embeds=text_num_embeds, text_dim=text_dim, mask_padding=text_mask_padding
+        )
         self.text_embed = TextEmbedding(
             text_num_embeds, text_dim, mask_padding=text_mask_padding, conv_layers=conv_layers
         )
@@ -247,7 +252,9 @@ class DiT(nn.Module):
 
         self.norm_out = AdaLayerNorm_Final(dim)  # final modulation
         self.proj_out = nn.Linear(dim, mel_dim)
+
         self.checkpoint_activations = checkpoint_activations
+
         self.initialize_weights()
 
     def initialize_weights(self):
@@ -271,15 +278,14 @@ class DiT(nn.Module):
         return ckpt_forward
 
     def get_input_embed(
-            self,
-            x,  # b n d
-            cond,  # b n d
-            text,  # b nt
-            drop_audio_cond: bool = False,
-            drop_text: bool = False,
-            cache: bool = True,
-            text_embed=None,
-            labels=None,
+        self,
+        x,  # b n d
+        cond,  # b n d
+        text,  # b nt
+        drop_audio_cond: bool = False,
+        drop_text: bool = False,
+        cache: bool = True,
+        text_embed=None,
     ):
         seq_len = x.shape[1]
         if cache:
@@ -296,25 +302,24 @@ class DiT(nn.Module):
 
         x = self.input_embed(x, cond, text_embed, drop_audio_cond=drop_audio_cond)
 
-        return x, None, None
+        return x
 
     def clear_cache(self):
         self.text_cond, self.text_uncond = None, None
 
     def forward(
-            self,
-            x: float["b n d"],  # nosied input audio  # noqa: F722
-            cond: float["b n d"],  # masked cond audio  # noqa: F722
-            text: int["b nt"],  # text  # noqa: F722
-            time: float["b"] | float[""],  # time step  # noqa: F821 F722
-            mask: bool["b n"] | None = None,  # noqa: F722
-            drop_audio_cond: bool = False,  # cfg for cond audio
-            drop_text: bool = False,  # cfg for text
-            cfg_infer: bool = False,  # cfg inference, pack cond & uncond forward
-            cache: bool = False,
-            text_embed=None,
-            labels=None,
-            lang='ro',
+        self,
+        x: float["b n d"],  # nosied input audio  # noqa: F722
+        cond: float["b n d"],  # masked cond audio  # noqa: F722
+        text: int["b nt"],  # text  # noqa: F722
+        time: float["b"] | float[""],  # time step  # noqa: F821 F722
+        mask: bool["b n"] | None = None,  # noqa: F722
+        drop_audio_cond: bool = False,  # cfg for cond audio
+        drop_text: bool = False,  # cfg for text
+        cfg_infer: bool = False,  # cfg inference, pack cond & uncond forward
+        cache: bool = False,
+        text_embed=None,
+        lang: str = "ro",
     ):
         batch, seq_len = x.shape[0], x.shape[1]
         if time.ndim == 0:
@@ -322,24 +327,24 @@ class DiT(nn.Module):
 
         # t: conditioning time, text: text, x: noised audio + cond audio + text
         t = self.time_embed(time)
-        if lang == 'ro':
-            text_embed, _, _ = self.language_module(text, x.shape[1])
+        if lang == "ro" and text_embed is None and (cfg_infer or not drop_text):
+            if not cache or self.text_cond is None:
+                text_embed = self.language_module(text, seq_len)
 
         if cfg_infer:  # pack cond & uncond forward: b n d -> 2b n d
-            x_cond, _, _ = self.get_input_embed(x, cond, text, drop_audio_cond=False, drop_text=False,
-                                                text_embed=text_embed,
-                                                cache=cache)
-            x_uncond, _, _ = self.get_input_embed(x, cond, text, drop_audio_cond=True, drop_text=True,
-                                                  text_embed=text_embed,
-                                                  cache=cache)
+            x_cond = self.get_input_embed(
+                x, cond, text, drop_audio_cond=False, drop_text=False, text_embed=text_embed, cache=cache
+            )
+            x_uncond = self.get_input_embed(
+                x, cond, text, drop_audio_cond=True, drop_text=True, text_embed=text_embed, cache=cache
+            )
             x = torch.cat((x_cond, x_uncond), dim=0)
             t = torch.cat((t, t), dim=0)
             mask = torch.cat((mask, mask), dim=0) if mask is not None else None
         else:
-            x, _, _ = self.get_input_embed(x, cond, text, drop_audio_cond=drop_audio_cond,
-                                           drop_text=drop_text,
-                                           cache=cache,
-                                           text_embed=text_embed, labels=labels)
+            x = self.get_input_embed(
+                x, cond, text, drop_audio_cond=drop_audio_cond, drop_text=drop_text, text_embed=text_embed, cache=cache
+            )
 
         rope = self.rotary_embed.forward_from_seq_len(seq_len)
 
@@ -359,4 +364,4 @@ class DiT(nn.Module):
         x = self.norm_out(x, t)
         output = self.proj_out(x)
 
-        return output, None, None
+        return output

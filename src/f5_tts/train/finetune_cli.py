@@ -6,9 +6,10 @@ from importlib.resources import files
 from cached_path import cached_path
 
 from f5_tts.model import CFM, DiT, UNetT
-from f5_tts.model.language_trainer import Trainer
 from f5_tts.model.dataset import load_dataset
+from f5_tts.model.language_trainer import Trainer
 from f5_tts.model.utils import get_tokenizer
+
 
 # -------------------------- Dataset Settings --------------------------- #
 target_sample_rate = 24000
@@ -36,7 +37,7 @@ def parse_args():
     parser.add_argument(
         "--batch_size_type", type=str, default="frame", choices=["frame", "sample"], help="Batch size type"
     )
-    parser.add_argument("--max_samples", type=int, default=4, help="Max sequences per batch")
+    parser.add_argument("--max_samples", type=int, default=64, help="Max sequences per batch")
     parser.add_argument("--grad_accumulation_steps", type=int, default=1, help="Gradient accumulation steps")
     parser.add_argument("--max_grad_norm", type=float, default=1.0, help="Max gradient norm for clipping")
     parser.add_argument("--epochs", type=int, default=100, help="Number of training epochs")
@@ -71,8 +72,8 @@ def parse_args():
         action="store_true",
         help="Use 8-bit Adam optimizer from bitsandbytes",
     )
-    parser.add_argument('--wandb_key', type=str, default=None, required=False)
-    parser.add_argument('--sanity_check', action='store_true', help='Run one batch for sanity check.')
+    parser.add_argument("--wandb_key", type=str, default=None, required=False)
+    parser.add_argument("--sanity_check", action="store_true", help="Run one batch for sanity check.")
     parser.add_argument("--checkpoint_path", type=str, default=None)
 
     return parser.parse_args()
@@ -85,9 +86,7 @@ def main():
     args = parse_args()
 
     if args.checkpoint_path is None:
-        args.checkpoint_path = str(
-            files("f5_tts").joinpath(f"../../ckpts/{args.dataset_name}")
-        )
+        args.checkpoint_path = str(files("f5_tts").joinpath(f"../../ckpts/{args.dataset_name}"))
     else:
         args.checkpoint_path = str(files("f5_tts").joinpath(f"../../ckpts/{args.checkpoint_path}"))
 
@@ -95,8 +94,9 @@ def main():
 
     # Model parameters based on experiment name
 
-    import wandb
     if args.wandb_key:
+        import wandb
+
         wandb.login(key=args.wandb_key)
 
     if args.exp_name == "F5TTS_v1_Base":
@@ -194,7 +194,10 @@ def main():
         vocab_char_map=vocab_char_map,
     )
 
-    # Freeze model params
+    if not hasattr(model.transformer, "language_module"):
+        raise ValueError("Language adapter finetuning requires a DiT backbone (F5TTS_v1_Base or F5TTS_Base).")
+
+    # Freeze backbone; train only the input-level language adapter
     for p in model.parameters():
         p.requires_grad = False
 
@@ -224,7 +227,6 @@ def main():
     )
 
     train_dataset = load_dataset(args.dataset_name, tokenizer, mel_spec_kwargs=mel_spec_kwargs)
-    print('STARTED TRAINING')
     trainer.train(
         train_dataset,
         resumable_with_seed=666,  # seed for shuffling dataset

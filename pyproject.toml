@@ -41,8 +41,6 @@ dependencies = [
     "unidecode",
     "vocos",
     "wandb",
-    "trl",
-    "vector-quantize-pytorch",
     "x_transformers>=1.31.14",
 ]
 

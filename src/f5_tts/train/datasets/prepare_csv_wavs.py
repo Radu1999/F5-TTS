@@ -265,13 +265,13 @@ Examples:
     python prepare_csv_wavs.py /input/dataset/path /output/dataset/path --workers 4
             """,
         )
-        parser.add_argument("--inp_dir", type=str, help="Input directory containing the data.")
-        parser.add_argument("--out_dir", type=str, help="Output directory to save the prepared data.")
+        parser.add_argument("inp_dir", type=str, help="Input directory containing the data.")
+        parser.add_argument("out_dir", type=str, help="Output directory to save the prepared data.")
         parser.add_argument("--pretrain", action="store_true", help="Enable for new pretrain, otherwise is a fine-tune")
         parser.add_argument("--workers", type=int, help=f"Number of worker threads (default: {MAX_WORKERS})")
         args = parser.parse_args()
 
-        prepare_and_save_set(args.inp_dir, args.out_dir, is_finetune=not args.pretrain, num_workers=MAX_WORKERS)
+        prepare_and_save_set(args.inp_dir, args.out_dir, is_finetune=not args.pretrain, num_workers=args.workers)
     except KeyboardInterrupt:
         print("\nOperation cancelled by user. Cleaning up...")
         if executor is not None:

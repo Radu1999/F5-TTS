@@ -1,6 +1,5 @@
 import json
 import os
-import random
 from importlib.resources import files
 
 import torch
@@ -97,12 +96,6 @@ class CustomDataset(Dataset):
         data_dir: str | None = None,
     ):
         self.data = custom_dataset
-        if custom_dataset[0].get("speaker", None) != None:
-            print("DS HAS LABELS")
-            labels = set(custom_dataset['speaker'])
-            self.id2idx = {id_: idx for idx, id_ in enumerate(labels)}
-        else:
-            self.id2idx = {id_: idx for idx, id_ in enumerate(range(401))}
 
         self.durations = durations
         self.target_sample_rate = target_sample_rate
@@ -144,8 +137,6 @@ class CustomDataset(Dataset):
                 audio_path = os.path.join(self.data_dir, audio_path)
             text = row["text"]
             duration = row["duration"]
-            label = row.get("speaker", random.randint(1, 300))
-            prompt = row.get("prompt", None)
 
             # filter by given length
             if 0.3 <= duration <= 30:
@@ -173,9 +164,7 @@ class CustomDataset(Dataset):
 
         return {
             "mel_spec": mel_spec,
-            "prompt": prompt,
             "text": text,
-            "label": self.id2idx[label]
         }
 
 
@@ -278,7 +267,10 @@ def load_dataset(
             try:
                 train_dataset = load_from_disk(f"{rel_data_path}/raw")
             except:  # noqa: E722
-                train_dataset = Dataset_.from_file(f"{rel_data_path}/raw_with_client_id.arrow")
+                raw_arrow = f"{rel_data_path}/raw.arrow"
+                if not os.path.exists(raw_arrow) and os.path.exists(f"{rel_data_path}/raw_with_client_id.arrow"):
+                    raw_arrow = f"{rel_data_path}/raw_with_client_id.arrow"
+                train_dataset = Dataset_.from_file(raw_arrow)
             preprocessed_mel = False
         elif audio_type == "mel":
             train_dataset = Dataset_.from_file(f"{rel_data_path}/mel.arrow")
@@ -305,7 +297,7 @@ def load_dataset(
             data_dict = json.load(f)
         durations = data_dict["duration"]
         train_dataset = CustomDataset(
-            train_dataset, durations=durations, preprocessed_mel=preprocessed_mel, **mel_spec_kwargs
+            train_dataset, durations=durations, data_dir=dataset_name, preprocessed_mel=False, **mel_spec_kwargs
         )
 
     elif dataset_type == "HFDataset":
@@ -338,8 +330,6 @@ def collate_fn(batch):
     mel_specs = torch.stack(padded_mel_specs)
 
     text = [item["text"] for item in batch]
-    label = [item["label"] for item in batch]
-
     text_lengths = torch.LongTensor([len(item) for item in text])
 
     return dict(
@@ -347,5 +337,4 @@ def collate_fn(batch):
         mel_lengths=mel_lengths,  # records for padding mask
         text=text,
         text_lengths=text_lengths,
-        label=label
     )

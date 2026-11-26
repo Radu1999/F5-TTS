@@ -99,7 +99,9 @@ def list_str_to_idx(
     vocab_char_map: dict[str, int],  # {char: idx}
     padding_value=-1,
 ) -> int["b nt"]:  # noqa: F722
-    list_idx_tensors = [torch.tensor([-2 if c == '~' else vocab_char_map.get(c, 0) for c in t]) for t in text]  # pinyin or char style
+    list_idx_tensors = [
+        torch.tensor([-2 if c == "~" else vocab_char_map.get(c, 0) for c in t]) for t in text
+    ]  # pinyin or char style
     text = pad_sequence(list_idx_tensors, padding_value=padding_value, batch_first=True)
     return text
 
@@ -144,33 +146,34 @@ def get_tokenizer(dataset_name, tokenizer: str = "pinyin"):
 
 
 def convert_char_to_pinyin(text_list, polyphone=True):
-    if jieba.dt.initialized is False:
-        jieba.default_logger.setLevel(50)  # CRITICAL
-        jieba.initialize()
-
     final_text_list = []
     custom_trans = str.maketrans(
         {";": ",", "“": '"', "”": '"', "‘": "'", "’": "'"}
     )  # add custom trans here, to address oov
 
     def is_chinese(c):
-        # return (
-        #     "\u3100" <= c <= "\u9fff"  # common chinese characters
-        # )
-        return False
+        return (
+            "\u3100" <= c <= "\u9fff"  # common chinese characters
+        )
 
     for text in text_list:
+        if not any(is_chinese(c) for c in text):
+            # Pass non-Chinese text (e.g. Romanian with diacritics, English) through
+            # character-by-character so jieba does not split around multi-byte Latin letters.
+            final_text_list.append(list(text))
+            continue
+
+        if jieba.dt.initialized is False:
+            jieba.default_logger.setLevel(50)  # CRITICAL
+            jieba.initialize()
+
         char_list = []
-        for c in text:
-            char_list.append(c)
-        final_text_list.append(char_list)
-        continue
         text = text.translate(custom_trans)
         for seg in jieba.cut(text):
             seg_byte_len = len(bytes(seg, "UTF-8"))
             if seg_byte_len == len(seg):  # if pure alphabets and symbols
-                # if char_list and seg_byte_len > 1 and char_list[-1] not in " :'\"":
-                #     char_list.append(" ")
+                if char_list and seg_byte_len > 1 and char_list[-1] not in " :'\"":
+                    char_list.append(" ")
                 char_list.extend(seg)
             elif polyphone and seg_byte_len == 3 * len(seg):  # if pure east asian characters
                 seg_ = lazy_pinyin(seg, style=Style.TONE3, tone_sandhi=True)

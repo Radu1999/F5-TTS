@@ -52,8 +52,8 @@ tts_model_choice = DEFAULT_TTS_MODEL
 
 # Ro-F5TTS (arXiv:2512.12297): finetuned Romanian checkpoint + Romanian vocab
 DEFAULT_TTS_MODEL_CFG = [
-    str(files("f5_tts").joinpath("../../../ckpts/ro_tts_lang_mod/model_last.pt")),
-    str(files("f5_tts").joinpath("../../../data/ro_tts_pinyin/vocab.txt")),
+    str(files("f5_tts").joinpath("../../ckpts/ro_tts_lang_mod/model_last.pt")),
+    str(files("f5_tts").joinpath("../../data/ro_tts_pinyin/vocab.txt")),
     json.dumps(dict(dim=1024, depth=22, heads=16, ff_mult=2, text_dim=512, conv_layers=4)),
 ]
 
@@ -68,7 +68,7 @@ def load_f5tts():
     if ckpt_path.startswith("hf://"):
         ckpt_path = str(cached_path(ckpt_path))
     F5TTS_model_cfg = json.loads(DEFAULT_TTS_MODEL_CFG[2])
-    return load_model(DiT, F5TTS_model_cfg, ckpt_path, vocab_file=DEFAULT_TTS_MODEL_CFG[1], use_ema=False)
+    return load_model(DiT, F5TTS_model_cfg, ckpt_path, vocab_file=DEFAULT_TTS_MODEL_CFG[1])
 
 
 def load_e2tts():
@@ -87,7 +87,7 @@ def load_custom(ckpt_path: str, vocab_path="", model_cfg=None):
         model_cfg = json.loads(DEFAULT_TTS_MODEL_CFG[2])
     elif isinstance(model_cfg, str):
         model_cfg = json.loads(model_cfg)
-    return load_model(DiT, model_cfg, ckpt_path, vocab_file=vocab_path, use_ema=False)
+    return load_model(DiT, model_cfg, ckpt_path, vocab_file=vocab_path)
 
 
 F5TTS_ema_model = load_f5tts()

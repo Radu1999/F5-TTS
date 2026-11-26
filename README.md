@@ -33,11 +33,14 @@ This is `LanguageModule` in `src/f5_tts/model/backbones/dit.py` (checkpoint keys
 
 ### Code switching
 
-In mixed Romanian–English text, `~` marks a language switch. The switch token is removed
-from the sequence and a cumulative region flag is kept; the adapter processes the whole
-sequence (non-Romanian regions are fed a placeholder id) and its output then passes
-through the original frozen ConvNeXt text encoder. See `LanguageModule.forward` and
-`TextEmbedding.forward` in `src/f5_tts/model/backbones/dit.py`.
+In mixed Romanian–English text, `~` toggles between Romanian (default, region `0`) and
+English (inside `~...~`, region `1`). The `~` markers are stripped while keeping a
+cumulative region flag per token: Romanian spans use the trainable `LanguageModule`
+output (English spans receive a placeholder id inside the adapter), and English spans use
+the frozen F5-TTS character embedding (`TextEmbedding.text_embed`). The combined sequence
+then passes through the original frozen ConvNeXt text encoder. See
+`LanguageModule.forward` and `TextEmbedding.forward` in
+`src/f5_tts/model/backbones/dit.py`.
 
 ## Training
 
@@ -58,22 +61,26 @@ Paper setup (Table 1):
 `run_training.sh` wraps the exact command:
 
 ```bash
-export WANDB_API_KEY=<key>   # or: wandb login
-accelerate launch src/f5_tts/train/finetune_cli.py --logger wandb --dataset_name ro_tts \
-    --num_warmup_updates 50 --last_per_updates 2000 --log_samples \
-    --learning_rate 1e-4 --save_per_updates 300 \
+# Authenticate with W&B (either `wandb login` or `export WANDB_API_KEY=<key>`),
+# or pass `--logger None` to disable W&B logging.
+./run_training.sh
+```
+
+which runs:
+
+```bash
+accelerate launch src/f5_tts/train/finetune_cli.py --finetune --logger wandb \
+    --dataset_name ro_tts --num_warmup_updates 50 --last_per_updates 2000 \
+    --log_samples --learning_rate 1e-4 --save_per_updates 300 \
     --batch_size_per_gpu 16384 --max_samples 128 --keep_last_n_checkpoints 3 \
     --epochs 50 --checkpoint_path ro_tts_lang_mod
 ```
 
 Checkpoints are written to `ckpts/ro_tts_lang_mod/` (`model_last.pt` + rotated
-`model_<update>.pt`).
-
-> **Note** — the pretrained F5-TTS v1 base checkpoint must be available to the trainer:
-> either place it in `ckpts/ro_tts_lang_mod/` as `pretrained_model_1250000.safetensors`,
-> or launch with `--finetune --pretrain <path/to/model_1250000.safetensors>` (it will be
-> copied into the checkpoint dir as `pretrained_*`). Without it, `language_trainer.py`
-> prints "No pretrained model found" and the backbone starts from scratch.
+`model_<update>.pt`). With `--finetune`, `finetune_cli.py` automatically downloads
+`SWivid/F5-TTS/F5TTS_v1_Base/model_1250000.safetensors` from Hugging Face (or copies a
+local file passed via `--pretrain <path>`) into `ckpts/ro_tts_lang_mod/` as
+`pretrained_*`.
 
 On the UPB cluster, run `run_training.sh` on a GPU node (wrap it in your own
 SLURM/Singularity setup if you have one) — this repo ships no cluster-specific
