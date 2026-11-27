@@ -175,6 +175,11 @@ parser.add_argument(
     help=f"Fix the total duration (ref and gen audios) in seconds, default {fix_duration}",
 )
 parser.add_argument(
+    "--no_ema",
+    action="store_true",
+    help="Load model_state_dict instead of ema_model_state_dict (useful for legacy or early checkpoints)",
+)
+parser.add_argument(
     "--device",
     type=str,
     help="Specify the device to run on",
@@ -315,12 +320,14 @@ if adapter_ckpt.startswith("hf://"):
     adapter_ckpt = str(cached_path(adapter_ckpt))
 
 print(f"Using {model}...")
+use_ema = not args.no_ema and config.get("use_ema", True)
 ema_model = load_model(
     model_cls,
     model_arc,
     ckpt_file,
     mel_spec_type=vocoder_name,
     vocab_file=vocab_file,
+    use_ema=use_ema,
     device=device,
     adapter_ckpt_path=adapter_ckpt,
 )

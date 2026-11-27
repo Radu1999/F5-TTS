@@ -271,7 +271,15 @@ def load_checkpoint(model, ckpt_path, device: str, dtype=None, use_ema=True, ada
         adapter_sd = _normalize_adapter_keys(_extract_state_dict(adapter_ckpt_path, device=device, use_ema=use_ema))
         state_dict.update(adapter_sd)
 
-    model.load_state_dict(state_dict, strict=True)
+    load_result = model.load_state_dict(state_dict, strict=False)
+    if load_result.missing_keys:
+        raise RuntimeError(
+            f"Missing required key(s) in checkpoint for {model.__class__.__name__}: {load_result.missing_keys}"
+        )
+    if load_result.unexpected_keys:
+        preview = load_result.unexpected_keys[:8]
+        suffix = f" ... (+{len(load_result.unexpected_keys) - 8} more)" if len(load_result.unexpected_keys) > 8 else ""
+        print(f"Warning: ignoring unexpected checkpoint keys: {preview}{suffix}")
 
     del state_dict
     if torch.cuda.is_available():
