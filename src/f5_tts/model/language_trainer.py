@@ -14,11 +14,31 @@ class LanguageAdapterTrainer(BaseTrainer):
     """Thin `Trainer` subclass for input-level language adapter finetuning (arXiv:2512.12297).
 
     Extends upstream `Trainer` with:
+    - freezing the entire base F5-TTS backbone so only `transformer.language_module` is trained,
     - non-strict loading of a frozen pretrained F5-TTS backbone before resuming adapter weights,
     - in-place initialization of `language_module.text_embed` from the pretrained embedding on
       fresh runs (`update == 0`), keeping the parameter registered with `self.optimizer`,
     - lightweight adapter-only `.safetensors` exports alongside standard resumable `.pt` checkpoints.
     """
+
+    def __init__(self, model, *args, **kwargs):
+        if hasattr(model.transformer, "freeze_backbone"):
+            for p in model.parameters():
+                p.requires_grad = False
+            model.transformer.freeze_backbone()
+        super().__init__(model, *args, **kwargs)
+        if self.is_main:
+            unwrapped = self.accelerator.unwrap_model(self.model)
+            trainable = sum(p.numel() for p in unwrapped.parameters() if p.requires_grad)
+            total = sum(p.numel() for p in unwrapped.parameters())
+            trainable_modules = sorted(
+                {".".join(name.split(".")[:2]) for name, p in unwrapped.named_parameters() if p.requires_grad}
+            )
+            print(
+                f"[LanguageAdapterTrainer] Trainable modules: {trainable_modules} | "
+                f"trainable params: {trainable:,} / {total:,} ({100.0 * trainable / total:.2f}%) — "
+                "base F5-TTS backbone frozen."
+            )
 
     def save_checkpoint(self, update, last=False):
         super().save_checkpoint(update, last=last)

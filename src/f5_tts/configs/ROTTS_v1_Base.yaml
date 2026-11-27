@@ -53,3 +53,4 @@ ckpts:
   keep_last_n_checkpoints: 3  # -1 to keep all, 0 to not save intermediate, > 0 to keep last N checkpoints
   last_per_updates: 2000  # save last checkpoint per updates
   save_dir: ckpts/ro_tts_lang_mod
+  pretrain: hf://SWivid/F5-TTS/F5TTS_v1_Base/model_1250000.safetensors

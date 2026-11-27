@@ -230,7 +230,9 @@ def main():
 
     is_adapter_run = isinstance(model.transformer, RoDiT)
     if is_adapter_run:
-        # Freeze base F5-TTS backbone; train only the input-level language adapter
+        # Freeze entire base F5-TTS model; train only the input-level language adapter
+        for p in model.parameters():
+            p.requires_grad = False
         model.transformer.freeze_backbone()
         trainer_cls = LanguageAdapterTrainer
     else:
