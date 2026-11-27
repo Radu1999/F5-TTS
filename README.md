@@ -98,6 +98,7 @@ adapter file is present) and `data/ro_tts_pinyin/vocab.txt`:
 ```bash
 f5-tts_infer-cli \
     --model ROTTS_v1_Base \
+    --no_ema \
     --ref_audio "reference.wav" \
     --ref_text "Transcrierea audio de referință." \
     --gen_text "Bună ziua! Acesta este un test cu ~code switching~ în engleză." \
@@ -105,6 +106,8 @@ f5-tts_infer-cli \
     --output_file out.wav
 ```
 
+- `--no_ema` loads `model_state_dict` directly (recommended for Ro-F5TTS checkpoints; omit
+  it to load `ema_model_state_dict` instead).
 - Plain Romanian text requires no special tokens; wrap English spans in `~...~` for
   code-switching.
 - Pass `--ref_text ""` to transcribe `--ref_audio` automatically with Whisper.
@@ -116,12 +119,12 @@ f5-tts_infer-cli \
     --model ROTTS_v1_Base \
     --ckpt_file path/to/checkpoint.pt \
     --vocab_file data/ro_tts_pinyin/vocab.txt \
+    --no_ema \
     --ref_audio "reference.wav" \
     --ref_text "Transcrierea audio de referință." \
     --gen_text "Text de sintetizat în limba română."
 ```
 
-- Pass `--no_ema` to load `model_state_dict` instead of `ema_model_state_dict`.
 - Unexpected keys from older experimental checkpoints are ignored with a warning, while
   missing required weights still fail loudly.
 
@@ -148,6 +151,7 @@ tts = F5TTS(
     model="ROTTS_v1_Base",
     ckpt_file="ckpts/ro_tts_lang_mod/model_last.pt",  # or adapter_last.safetensors
     vocab_file="data/ro_tts_pinyin/vocab.txt",
+    use_ema=False,
 )
 wav, sr, spec = tts.infer(
     ref_file="reference.wav",
