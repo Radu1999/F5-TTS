@@ -51,7 +51,7 @@ parser.add_argument(
     "-m",
     "--model",
     type=str,
-    help="The model name: F5TTS_v1_Base | F5TTS_Base | E2TTS_Base | etc.",
+    help="The model name: ROTTS_v1_Base | ROTTS_Small | F5TTS_v1_Base | F5TTS_Base | E2TTS_Base | etc.",
 )
 parser.add_argument(
     "-mc",
@@ -63,7 +63,13 @@ parser.add_argument(
     "-p",
     "--ckpt_file",
     type=str,
-    help="The path to model checkpoint .pt, leave blank to use default",
+    help="The path to model checkpoint (.pt/.safetensors), leave blank to use default",
+)
+parser.add_argument(
+    "-a",
+    "--adapter_ckpt",
+    type=str,
+    help="Optional path to an adapter-only checkpoint (.safetensors/.pt) overlaid on top of the base model",
 )
 parser.add_argument(
     "-v",
@@ -183,6 +189,7 @@ config = tomli.load(open(args.config, "rb"))
 
 model = args.model or config.get("model", "F5TTS_v1_Base")
 ckpt_file = args.ckpt_file or config.get("ckpt_file", "")
+adapter_ckpt = args.adapter_ckpt or config.get("adapter_ckpt", "")
 vocab_file = args.vocab_file or config.get("vocab_file", "")
 
 ref_audio = args.ref_audio or config.get("ref_audio", "infer/examples/basic/basic_ref_en.wav")
@@ -279,18 +286,43 @@ elif model == "E2TTS_Base":
     repo_name = "E2-TTS"
     ckpt_step = 1200000
 
-# Ro-F5TTS defaults (arXiv:2512.12297) for F5TTS_v1_Base; upstream HF fallback for other models
-if model == "F5TTS_v1_Base":
-    if not ckpt_file:
-        ckpt_file = str(files("f5_tts").joinpath("../../ckpts/ro_tts_lang_mod/model_last.pt"))
+if model.startswith("ROTTS_"):
     if not vocab_file:
-        vocab_file = str(files("f5_tts").joinpath("../../data/ro_tts_pinyin/vocab.txt"))
+        ro_vocab = str(files("f5_tts").joinpath("../../data/ro_tts_pinyin/vocab.txt"))
+        vocab_file = (
+            ro_vocab
+            if os.path.isfile(ro_vocab)
+            else str(files("f5_tts").joinpath("../../data/Emilia_ZH_EN_pinyin/vocab.txt"))
+        )
+    if adapter_ckpt and not ckpt_file:
+        ckpt_file = str(cached_path(f"hf://SWivid/{repo_name}/F5TTS_v1_Base/model_{ckpt_step}.{ckpt_type}"))
+    elif not ckpt_file:
+        default_full = str(files("f5_tts").joinpath("../../ckpts/ro_tts_lang_mod/model_last.pt"))
+        default_adapter = str(files("f5_tts").joinpath("../../ckpts/ro_tts_lang_mod/adapter_last.safetensors"))
+        if os.path.isfile(default_full):
+            ckpt_file = default_full
+        elif os.path.isfile(default_adapter):
+            ckpt_file = str(cached_path(f"hf://SWivid/{repo_name}/F5TTS_v1_Base/model_{ckpt_step}.{ckpt_type}"))
+            adapter_ckpt = default_adapter
+        else:
+            ckpt_file = default_full
 elif not ckpt_file:
     ckpt_file = str(cached_path(f"hf://SWivid/{repo_name}/{model}/model_{ckpt_step}.{ckpt_type}"))
 
+if ckpt_file.startswith("hf://"):
+    ckpt_file = str(cached_path(ckpt_file))
+if adapter_ckpt.startswith("hf://"):
+    adapter_ckpt = str(cached_path(adapter_ckpt))
+
 print(f"Using {model}...")
 ema_model = load_model(
-    model_cls, model_arc, ckpt_file, mel_spec_type=vocoder_name, vocab_file=vocab_file, device=device
+    model_cls,
+    model_arc,
+    ckpt_file,
+    mel_spec_type=vocoder_name,
+    vocab_file=vocab_file,
+    device=device,
+    adapter_ckpt_path=adapter_ckpt,
 )
 
 

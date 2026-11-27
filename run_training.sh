@@ -4,6 +4,7 @@ set -euo pipefail
 # W&B credentials come from the environment (WANDB_API_KEY) or `wandb login`.
 # Pass --pretrain <path> or --logger None as extra arguments if needed.
 accelerate launch src/f5_tts/train/finetune_cli.py \
+    --exp_name ROTTS_v1_Base \
     --finetune \
     --logger wandb \
     --dataset_name ro_tts \

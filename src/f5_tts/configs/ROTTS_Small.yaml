@@ -18,10 +18,10 @@ optim:
   bnb_optimizer: False  # use bnb 8bit AdamW optimizer or not
 
 model:
-  name: F5TTS_Small
+  name: ROTTS_Small
   tokenizer: pinyin
   tokenizer_path: null  # if 'custom' tokenizer, define the path want to use (should be vocab.txt)
-  backbone: DiT
+  backbone: RoDiT
   arch:
     dim: 768
     depth: 18

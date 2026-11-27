@@ -98,9 +98,11 @@ def list_str_to_idx(
     text: list[str] | list[list[str]],
     vocab_char_map: dict[str, int],  # {char: idx}
     padding_value=-1,
+    switch_char: str | None = None,
 ) -> int["b nt"]:  # noqa: F722
     list_idx_tensors = [
-        torch.tensor([-2 if c == "~" else vocab_char_map.get(c, 0) for c in t]) for t in text
+        torch.tensor([-2 if (switch_char is not None and c == switch_char) else vocab_char_map.get(c, 0) for c in t])
+        for t in text
     ]  # pinyin or char style
     text = pad_sequence(list_idx_tensors, padding_value=padding_value, batch_first=True)
     return text

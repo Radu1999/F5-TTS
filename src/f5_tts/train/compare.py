@@ -8,7 +8,7 @@ import numpy as np
 from safetensors.torch import load_file
 from torch.utils.data import DataLoader
 
-from f5_tts.model import CFM, DiT
+from f5_tts.model import CFM, DiT, RoDiT
 from f5_tts.model.dataset import collate_fn, load_dataset
 from f5_tts.model.utils import get_tokenizer
 
@@ -33,7 +33,6 @@ mel_spec_kwargs = dict(
     mel_spec_type=mel_spec_type,
 )
 
-model_cls = DiT
 model_cfg = dict(
     dim=1024,
     depth=22,
@@ -45,7 +44,7 @@ model_cfg = dict(
 
 vocab_char_map, vocab_size = get_tokenizer("Emilia_ZH_EN", "pinyin")
 model_pre = CFM(
-    transformer=model_cls(**model_cfg, text_num_embeds=vocab_size, mel_dim=n_mel_channels),
+    transformer=DiT(**model_cfg, text_num_embeds=vocab_size, mel_dim=n_mel_channels),
     mel_spec_kwargs=mel_spec_kwargs,
     vocab_char_map=vocab_char_map,
 )
@@ -63,7 +62,7 @@ model_pre.load_state_dict(checkpoint_pre["model_state_dict"], strict=False)
 
 vocab_char_map, vocab_size = get_tokenizer("ro_tts", "pinyin")
 model_ft = CFM(
-    transformer=model_cls(**model_cfg, text_num_embeds=vocab_size, mel_dim=n_mel_channels),
+    transformer=RoDiT(**model_cfg, text_num_embeds=vocab_size, mel_dim=n_mel_channels),
     mel_spec_kwargs=mel_spec_kwargs,
     vocab_char_map=vocab_char_map,
 )
