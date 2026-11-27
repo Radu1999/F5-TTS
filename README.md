@@ -88,21 +88,52 @@ local file passed via `--pretrain <path>`) into `ckpts/ro_tts_lang_mod/` as `pre
 Passing `--exp_name F5TTS_v1_Base` / `F5TTS_Base` / `E2TTS_Base` preserves standard upstream
 full finetuning.
 
-## Inference
+## Inference (Romanian & Code-Switching)
 
 ### CLI
 
-Full checkpoint (default `ckpts/ro_tts_lang_mod/model_last.pt`, or auto-detects `adapter_last.safetensors` if only the adapter file is present):
+#### 1. Default local Romanian checkpoint
+
+Uses `ckpts/ro_tts_lang_mod/model_last.pt` (or automatically overlays
+`ckpts/ro_tts_lang_mod/adapter_last.safetensors` onto the official base model if only the
+adapter file is present) and `data/ro_tts_pinyin/vocab.txt` (falling back to
+`data/Emilia_ZH_EN_pinyin/vocab.txt`):
 
 ```bash
 f5-tts_infer-cli \
     --model ROTTS_v1_Base \
     --ref_audio "reference.wav" \
     --ref_text "Transcrierea audio de referință." \
-    --gen_text "Text de sintetizat, cu span-uri engleze separate de ~hello world~."
+    --gen_text "Bună ziua! Acesta este un test cu ~code switching~ în engleză." \
+    --output_dir outputs \
+    --output_file out.wav
 ```
 
-Adapter-only checkpoint overlaid automatically onto the official base `F5TTS_v1_Base` model:
+- Wrap English spans in `~...~` to trigger code-switching; plain Romanian text needs no markers.
+- Pass `--ref_text ""` to transcribe `--ref_audio` automatically with Whisper.
+
+#### 2. Custom or legacy checkpoint
+
+To load a specific `.pt` / `.safetensors` checkpoint (including older checkpoints that
+still contain removed experimental keys, which are safely ignored with a warning):
+
+```bash
+f5-tts_infer-cli \
+    --model ROTTS_v1_Base \
+    --ckpt_file path/to/checkpoint.pt \
+    --vocab_file data/ro_tts_pinyin/vocab.txt \
+    --ref_audio "reference.wav" \
+    --ref_text "Transcrierea audio de referință." \
+    --gen_text "Text de sintetizat în limba română."
+```
+
+Add `--no_ema` to load `model_state_dict` instead of `ema_model_state_dict` (useful for
+legacy or early-stage checkpoints).
+
+#### 3. Adapter-only checkpoint
+
+Overlay a lightweight `adapter_*.safetensors` file (local path or `hf://...`) onto the
+official Hugging Face `SWivid/F5-TTS` base weights:
 
 ```bash
 f5-tts_infer-cli \
@@ -113,7 +144,32 @@ f5-tts_infer-cli \
     --gen_text "Bună ziua!"
 ```
 
-Base English/Chinese models stay available unchanged via `--model F5TTS_v1_Base` or `--model E2TTS_Base`.
+#### 4. Base English/Chinese models
+
+Upstream base models remain available unchanged:
+
+```bash
+f5-tts_infer-cli --model F5TTS_v1_Base --ref_audio ref_en.wav --ref_text "..." --gen_text "..."
+f5-tts_infer-cli --model E2TTS_Base    --ref_audio ref_en.wav --ref_text "..." --gen_text "..."
+```
+
+### Python API
+
+```python
+from f5_tts.api import F5TTS
+
+tts = F5TTS(
+    model="ROTTS_v1_Base",
+    ckpt_file="ckpts/ro_tts_lang_mod/model_last.pt",  # or adapter_last.safetensors
+    vocab_file="data/ro_tts_pinyin/vocab.txt",
+)
+wav, sr, spec = tts.infer(
+    ref_file="reference.wav",
+    ref_text="Transcrierea audio de referință.",
+    gen_text="Bună ziua! Test de ~code switching~.",
+    file_wave="out.wav",
+)
+```
 
 ### Gradio web UI
 
@@ -121,10 +177,11 @@ Base English/Chinese models stay available unchanged via `--model F5TTS_v1_Base`
 f5-tts_infer-gradio --port 7860
 ```
 
-The UI exposes **Ro-F5TTS**, **F5-TTS_v1** (base EN/ZH), **E2-TTS**, and **Custom**
-(supports both full and adapter-only checkpoints, local or `hf://`). When a local Ro-F5TTS
-checkpoint is present under `ckpts/ro_tts_lang_mod/`, **Ro-F5TTS** is selected by default;
-otherwise the app starts cleanly with **F5-TTS_v1**.
+Select **Ro-F5TTS** in the model selector to synthesize Romanian (with optional `~...~`
+English spans). **F5-TTS_v1** (base EN/ZH), **E2-TTS**, and **Custom** (accepts local or
+`hf://` full and adapter-only checkpoints, auto-detecting `RoDiT`) are available in the
+same UI. When a local checkpoint exists under `ckpts/ro_tts_lang_mod/`, **Ro-F5TTS** is
+selected by default; otherwise the UI starts with **F5-TTS_v1**.
 
 ## Finetuning with / without the base ConvNeXt text encoder
 
