@@ -14,11 +14,24 @@ by Radu-Gabriel Chivereanu and Tiberiu Boroș (Research Institute for Artificial
 [arXiv:2512.12297](https://arxiv.org/abs/2512.12297),
 [Google Scholar](https://scholar.google.com/citations?view_op=view_citation&hl=ro&user=PsVJEdcAAAAJ&citation_for_view=PsVJEdcAAAAJ:qjMakFHDy7sC)).
 
-This codebase starts from [SWivid/F5-TTS](https://github.com/SWivid/F5-TTS) and extends it
-non-invasively with a lightweight, trainable input-level adapter for Romanian speech
-synthesis and Romanian–English code-switching, keeping all original pretrained F5-TTS
-weights frozen. Audio samples are available at
+This codebase starts from [SWivid/F5-TTS](https://github.com/SWivid/F5-TTS) (leaving the
+upstream `DiT` backbone and `Trainer` untouched) and adds the Romanian input-level adapter,
+frozen-backbone trainer, configs, and CLI/Gradio wiring. Audio samples are available at
 [racai-ro/Ro-F5TTS](https://github.com/racai-ro/Ro-F5TTS).
+
+### What's New vs. Upstream F5-TTS
+
+**New files (F5-TTS-RO implementation):**
+- [`src/f5_tts/model/backbones/ro_dit.py`](src/f5_tts/model/backbones/ro_dit.py) — `LanguageModule` (~5.53M params) and `RoDiT(DiT)` backbone with `~` code-switching, `freeze_backbone()`, and `init_adapter_embeddings()`.
+- [`src/f5_tts/model/language_trainer.py`](src/f5_tts/model/language_trainer.py) — `LanguageAdapterTrainer(Trainer)` subclass enforcing a frozen F5-TTS base, in-place adapter embedding init, and lightweight `adapter_*.safetensors` export.
+- [`src/f5_tts/configs/ROTTS_v1_Base.yaml`](src/f5_tts/configs/ROTTS_v1_Base.yaml) & [`src/f5_tts/configs/ROTTS_Small.yaml`](src/f5_tts/configs/ROTTS_Small.yaml) — model configs selecting `backbone: RoDiT` and the pretrained `F5TTS_v1_Base` backbone.
+- [`run_training.sh`](run_training.sh) — training script configured with the paper's Table 1 hyperparameters.
+- [`src/f5_tts/train/compare.py`](src/f5_tts/train/compare.py) — mel-spectrogram and flow-trajectory comparison between base `DiT` and adapted `RoDiT`.
+
+**Modified upstream files (minimal wiring hooks):**
+- [`src/f5_tts/model/__init__.py`](src/f5_tts/model/__init__.py), [`src/f5_tts/model/cfm.py`](src/f5_tts/model/cfm.py), [`src/f5_tts/model/utils.py`](src/f5_tts/model/utils.py), [`src/f5_tts/model/dataset.py`](src/f5_tts/model/dataset.py) — export `RoDiT`, opt-in `~` switch-token mapping (`RoDiT.switch_char`), preserve Romanian diacritics in `convert_char_to_pinyin`, and resolve relative dataset audio paths.
+- [`src/f5_tts/infer/infer_cli.py`](src/f5_tts/infer/infer_cli.py), [`src/f5_tts/infer/infer_gradio.py`](src/f5_tts/infer/infer_gradio.py), [`src/f5_tts/infer/utils_infer.py`](src/f5_tts/infer/utils_infer.py) — wire `ROTTS_v1_Base` / **Ro-F5TTS**, `--adapter_ckpt`, `--no_ema`, and tolerant loading of unexpected legacy keys.
+- [`src/f5_tts/train/finetune_cli.py`](src/f5_tts/train/finetune_cli.py), [`src/f5_tts/train/train.py`](src/f5_tts/train/train.py), [`src/f5_tts/train/finetune_gradio.py`](src/f5_tts/train/finetune_gradio.py) — freeze the F5-TTS base and dispatch `RoDiT` runs to `LanguageAdapterTrainer`.
 
 > For upstream F5-TTS documentation, English/Chinese usage, and deployment runtimes, refer
 > to [SWivid/F5-TTS](https://github.com/SWivid/F5-TTS).
@@ -109,23 +122,6 @@ Key takeaways from the paper's objective and subjective evaluations (20 native l
   Romanian–English code-switching within the same utterance via `~...~` without any
   bilingual training data, though transitions remain limited since the two embedding spaces
   are not explicitly aligned during training.
-
-### Extensions on top of F5-TTS
-
-The upstream `DiT` backbone and `Trainer` are left untouched; the Romanian adaptation is
-isolated into:
-
-- `src/f5_tts/model/backbones/ro_dit.py` — `LanguageModule` and `RoDiT(DiT)` backbone
-  (`transformer.language_module.*`) with `~` code-switching.
-- `src/f5_tts/model/language_trainer.py` — `LanguageAdapterTrainer(Trainer)` subclass that
-  freezes the base F5-TTS backbone, initializes adapter embeddings in-place from the
-  pretrained base, and exports lightweight adapter-only `.safetensors` alongside full
-  resumable `.pt` checkpoints.
-- `src/f5_tts/configs/ROTTS_v1_Base.yaml` (and `ROTTS_Small.yaml`) — model configs
-  selecting `backbone: RoDiT` and the pretrained `F5TTS_v1_Base` base checkpoint.
-- `run_training.sh`, `src/f5_tts/train/{finetune_cli,train,finetune_gradio}.py`,
-  `src/f5_tts/infer/{infer_cli,infer_gradio,utils_infer}.py` — training, CLI, and Gradio
-  entrypoints wired for `ROTTS_v1_Base` / `Ro-F5TTS`.
 
 ## Installation
 
