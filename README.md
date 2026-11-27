@@ -23,39 +23,92 @@ weights frozen. Audio samples are available at
 > For upstream F5-TTS documentation, English/Chinese usage, and deployment runtimes, refer
 > to [SWivid/F5-TTS](https://github.com/SWivid/F5-TTS).
 
-## Method
+## Method & Architecture
 
-Instead of fine-tuning the full TTS backbone (which degrades zero-shot voice cloning on
-small single-language corpora), F5-TTS-RO keeps the pretrained F5-TTS model frozen and
-trains only a lightweight input-level adapter on the text side:
+Adapting a zero-shot TTS model to a new language with limited speaker diversity (the
+Romanian SWARA corpus contains ~21 hours from only 17 speakers) presents a core
+**pronunciation vs. voice-cloning trade-off**: fine-tuning the entire backbone yields
+cleaner native pronunciation, but overfits to the small speaker set, degrades zero-shot
+speaker similarity, and causes catastrophic forgetting of the model's original languages.
+
+**F5-TTS-RO intentionally trades off some pronunciation accuracy in favor of preserving
+zero-shot voice cloning and original language capabilities.** All pretrained F5-TTS
+weights (~335M parameters) remain completely frozen; only a lightweight **~5.53M-parameter
+input-level adapter** (`LanguageModule`, ~1.6% of total parameters) is trained on the text
+input side:
 
 ```
 ŷ = TTS( ConvNeXt( E_R(x) ) )
 ```
 
-- `E_R(x)` — a trainable character-level embedding matrix initialized from the frozen base
-  F5-TTS character embeddings.
-- `ConvNeXt(·)` — a stack of 4 ConvNeXt-V2 blocks (dim 512) modeling character
-  co-dependencies as a "soft" letter-to-sound layer mapping Romanian orthography into the
-  frozen backbone's embedding space.
+### Where the Language Adapter Lives
 
-### Romanian–English Code-Switching
+The adapter is implemented in **`src/f5_tts/model/backbones/ro_dit.py`** as
+`LanguageModule` inside the `RoDiT(DiT)` backbone subclass (leaving upstream
+`src/f5_tts/model/backbones/dit.py` untouched). It sits **directly in front of the frozen
+F5-TTS text encoder**, replacing the raw character embedding lookup for Romanian tokens
+before they enter the frozen `TextEmbedding` ConvNeXt stack and `DiT` transformer blocks:
 
-Wrap English spans in `~...~` to switch between the Romanian adapter and the frozen base
-embedding within the same utterance:
+```text
+Input characters x
+  ├── Romanian spans (default) ──▶ [TRAINABLE] RoDiT.language_module (~5.53M params)
+  │                                  • language_module.text_embed   (Embedding, vocab+1 × 512)
+  │                                  • language_module.text_blocks  (4× ConvNeXtV2Block, dim 512)
+  │                                                │
+  └── English spans (~...~)    ──▶ [FROZEN]    TextEmbedding.text_embed (base F5-TTS E_TTS)
+                                                   │
+                                                   ▼  (positional merge in RoDiT._embed_text)
+                                   [FROZEN]    TextEmbedding (sinusoidal pos emb + 4× ConvNeXtV2)
+                                                   │
+                                                   ▼
+                                   [FROZEN]    InputEmbedding + 22× DiTBlock + output head ──▶ Mel
+```
 
-- **Romanian spans (default, outside `~...~`)** pass through the trainable `LanguageModule`.
-- **English spans (inside `~...~`)** bypass the Romanian adapter and use the frozen F5-TTS
-  character embeddings directly.
-- Both streams are merged positionally before entering the frozen text encoder.
+Specifically:
+- **`LanguageModule`** (`src/f5_tts/model/backbones/ro_dit.py`, checkpoint keys
+  `transformer.language_module.text_embed.*` and `transformer.language_module.text_blocks.*`):
+  - `text_embed`: trainable Romanian character embedding matrix initialized in-place from
+    the frozen F5-TTS embedding (`RoDiT.init_adapter_embeddings()`).
+  - `text_blocks`: 4× 1D `ConvNeXtV2Block` layers (`dim=512`, `intermediate_dim=1024`)
+    acting as a continuous **"soft" letter-to-sound layer** that maps Romanian character
+    sequences into the representation space expected by the frozen F5-TTS encoder.
+- **Injection point**: `RoDiT._embed_text()` strips `~` code-switch markers, routes
+  Romanian spans (region `0`) through `self.language_module` and English spans (region `1`,
+  inside `~...~`) through the frozen `self.text_embed.text_embed`, merges them with
+  `torch.where`, and feeds the merged sequence into the frozen sinusoidal positional
+  encoding and 4 frozen `TextEmbedding.text_blocks`.
+- **Freezing enforcement**: `RoDiT.freeze_backbone()` and `LanguageAdapterTrainer`
+  (`src/f5_tts/model/language_trainer.py`) set `requires_grad = False` on the entire
+  base F5-TTS model and keep only `transformer.language_module.*` trainable (applied
+  consistently across `run_training.sh`, `finetune_cli.py`, and `train.py`).
 
-### Paper Results (Common Voice 22.0 Romanian, 1,000 samples)
+### Pronunciation vs. Voice-Cloning Trade-off (Paper Results)
+
+Evaluated on 1,000 Romanian utterances from **Common Voice 22.0** (Whisper-medium-Romanian
+for WER/MER/WIL/WIP and TitaNet-L cosine similarity for speaker cloning):
 
 | System | WER (↓) | MER (↓) | WIL (↓) | WIP (↑) | Speaker Sim. (TitaNet-L, ↑) |
 |---|---:|---:|---:|---:|---:|
 | MMS-TTS-RON | 5.77% | 5.63% | 9.52% | 90.48% | — |
-| **F5-TTS-RO (adapter)** | **5.27%** | **5.15%** | **8.23%** | **91.77%** | **0.9013 ± 0.0319** |
+| **F5-TTS-RO (input adapter, frozen base)** | **5.27%** | **5.15%** | **8.23%** | **91.77%** | **0.9013 ± 0.0319** |
 | F5-TTS (full fine-tune) | 3.62% | 3.52% | 5.39% | 96.92% | 0.7946 ± 0.0578 |
+
+Key takeaways from the paper's objective and subjective evaluations (20 native listeners):
+- **Strong voice cloning**: freezing the acoustic backbone preserves speaker timbre and
+  speaking style (`0.9013` mean TitaNet-L similarity vs. `0.7946` for full fine-tuning;
+  listeners frequently struggled to distinguish synthesized voices from the real speaker).
+- **Pronunciation trade-off**: F5-TTS-RO outperforms MMS-TTS-RON on WER (`5.27%` vs.
+  `5.77%`), but trails full fine-tuning (`3.62%`) and exhibits an occasional residual
+  English accent on Romanian words because the frozen backbone was never directly trained
+  on Romanian phonology and the small input adapter cannot express every phonetic nuance
+  alone. If maximum native pronunciation accuracy matters more than preserving zero-shot
+  voice cloning across unseen speakers, full fine-tuning is preferable; if zero-shot voice
+  cloning and multilingual retention are the priority, the input adapter gives a much
+  better balance.
+- **Zero-shot code-switching**: keeping the base embedding matrix frozen enables
+  Romanian–English code-switching within the same utterance via `~...~` without any
+  bilingual training data, though transitions remain limited since the two embedding spaces
+  are not explicitly aligned during training.
 
 ### Extensions on top of F5-TTS
 
@@ -63,14 +116,16 @@ The upstream `DiT` backbone and `Trainer` are left untouched; the Romanian adapt
 isolated into:
 
 - `src/f5_tts/model/backbones/ro_dit.py` — `LanguageModule` and `RoDiT(DiT)` backbone
-  (checkpoint keys `transformer.language_module.*`) with `~` code-switching.
-- `src/f5_tts/model/language_trainer.py` — `LanguageAdapterTrainer(Trainer)` subclass for
-  frozen-backbone adapter training, in-place embedding initialization, and lightweight
-  adapter-only `.safetensors` exports.
+  (`transformer.language_module.*`) with `~` code-switching.
+- `src/f5_tts/model/language_trainer.py` — `LanguageAdapterTrainer(Trainer)` subclass that
+  freezes the base F5-TTS backbone, initializes adapter embeddings in-place from the
+  pretrained base, and exports lightweight adapter-only `.safetensors` alongside full
+  resumable `.pt` checkpoints.
 - `src/f5_tts/configs/ROTTS_v1_Base.yaml` (and `ROTTS_Small.yaml`) — model configs
-  selecting `backbone: RoDiT`.
-- `run_training.sh`, `src/f5_tts/infer/infer_cli.py`, and `src/f5_tts/infer/infer_gradio.py`
-  — CLI, Gradio UI, and training entrypoints wired for `ROTTS_v1_Base` / `Ro-F5TTS`.
+  selecting `backbone: RoDiT` and the pretrained `F5TTS_v1_Base` base checkpoint.
+- `run_training.sh`, `src/f5_tts/train/{finetune_cli,train,finetune_gradio}.py`,
+  `src/f5_tts/infer/{infer_cli,infer_gradio,utils_infer}.py` — training, CLI, and Gradio
+  entrypoints wired for `ROTTS_v1_Base` / `Ro-F5TTS`.
 
 ## Installation
 
