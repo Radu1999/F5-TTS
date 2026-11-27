@@ -8,7 +8,7 @@
 
 Official implementation of **F5-TTS-RO: Extending F5-TTS to Romanian TTS via Lightweight Input Adaptation**
 by Radu-Gabriel Chivereanu and Tiberiu Boroș (Research Institute for Artificial Intelligence
-"Mihai Drăgănescu", Romanian Academy — RACAI), published at
+"Mihai Drăgănescu", Romanian Academy / RACAI), published at
 [ConsILR-2025](https://conferences.info.uaic.ro/consilr/2025/proceedings-2025.html)
 ([PDF](https://conferences.info.uaic.ro/consilr/2025/papers/RChivereanu.pdf),
 [arXiv:2512.12297](https://arxiv.org/abs/2512.12297),
@@ -21,17 +21,10 @@ frozen-backbone trainer, configs, and CLI/Gradio wiring. Audio samples are avail
 
 ### What's New vs. Upstream F5-TTS
 
-**New files (F5-TTS-RO implementation):**
-- [`src/f5_tts/model/backbones/ro_dit.py`](src/f5_tts/model/backbones/ro_dit.py) — `LanguageModule` (~5.53M params) and `RoDiT(DiT)` backbone with `~` code-switching, `freeze_backbone()`, and `init_adapter_embeddings()`.
-- [`src/f5_tts/model/language_trainer.py`](src/f5_tts/model/language_trainer.py) — `LanguageAdapterTrainer(Trainer)` subclass enforcing a frozen F5-TTS base, in-place adapter embedding init, and lightweight `adapter_*.safetensors` export.
-- [`src/f5_tts/configs/ROTTS_v1_Base.yaml`](src/f5_tts/configs/ROTTS_v1_Base.yaml) & [`src/f5_tts/configs/ROTTS_Small.yaml`](src/f5_tts/configs/ROTTS_Small.yaml) — model configs selecting `backbone: RoDiT` and the pretrained `F5TTS_v1_Base` backbone.
-- [`run_training.sh`](run_training.sh) — training script configured with the paper's Table 1 hyperparameters.
-- [`src/f5_tts/train/compare.py`](src/f5_tts/train/compare.py) — mel-spectrogram and flow-trajectory comparison between base `DiT` and adapted `RoDiT`.
-
-**Modified upstream files (minimal wiring hooks):**
-- [`src/f5_tts/model/__init__.py`](src/f5_tts/model/__init__.py), [`src/f5_tts/model/cfm.py`](src/f5_tts/model/cfm.py), [`src/f5_tts/model/utils.py`](src/f5_tts/model/utils.py), [`src/f5_tts/model/dataset.py`](src/f5_tts/model/dataset.py) — export `RoDiT`, opt-in `~` switch-token mapping (`RoDiT.switch_char`), preserve Romanian diacritics in `convert_char_to_pinyin`, and resolve relative dataset audio paths.
-- [`src/f5_tts/infer/infer_cli.py`](src/f5_tts/infer/infer_cli.py), [`src/f5_tts/infer/infer_gradio.py`](src/f5_tts/infer/infer_gradio.py), [`src/f5_tts/infer/utils_infer.py`](src/f5_tts/infer/utils_infer.py) — wire `ROTTS_v1_Base` / **Ro-F5TTS**, `--adapter_ckpt`, `--no_ema`, and tolerant loading of unexpected legacy keys.
-- [`src/f5_tts/train/finetune_cli.py`](src/f5_tts/train/finetune_cli.py), [`src/f5_tts/train/train.py`](src/f5_tts/train/train.py), [`src/f5_tts/train/finetune_gradio.py`](src/f5_tts/train/finetune_gradio.py) — freeze the F5-TTS base and dispatch `RoDiT` runs to `LanguageAdapterTrainer`.
+- [`src/f5_tts/model/backbones/ro_dit.py`](src/f5_tts/model/backbones/ro_dit.py): `LanguageModule` and `RoDiT(DiT)` backbone with `~` code-switching.
+- [`src/f5_tts/model/language_trainer.py`](src/f5_tts/model/language_trainer.py): `LanguageAdapterTrainer(Trainer)` with frozen base weights and `adapter_*.safetensors` export.
+- [`src/f5_tts/configs/ROTTS_v1_Base.yaml`](src/f5_tts/configs/ROTTS_v1_Base.yaml), [`ROTTS_Small.yaml`](src/f5_tts/configs/ROTTS_Small.yaml), [`run_training.sh`](run_training.sh), [`src/f5_tts/train/compare.py`](src/f5_tts/train/compare.py): Ro-F5TTS configs, training launcher, and comparison script.
+- Minimal wiring hooks in `model/` ([`__init__.py`](src/f5_tts/model/__init__.py), [`cfm.py`](src/f5_tts/model/cfm.py), [`utils.py`](src/f5_tts/model/utils.py), [`dataset.py`](src/f5_tts/model/dataset.py)), `infer/` ([`infer_cli.py`](src/f5_tts/infer/infer_cli.py), [`infer_gradio.py`](src/f5_tts/infer/infer_gradio.py), [`utils_infer.py`](src/f5_tts/infer/utils_infer.py)), and `train/` ([`finetune_cli.py`](src/f5_tts/train/finetune_cli.py), [`train.py`](src/f5_tts/train/train.py), [`finetune_gradio.py`](src/f5_tts/train/finetune_gradio.py)).
 
 > For upstream F5-TTS documentation, English/Chinese usage, and deployment runtimes, refer
 > to [SWivid/F5-TTS](https://github.com/SWivid/F5-TTS).
@@ -102,7 +95,7 @@ for WER/MER/WIL/WIP and TitaNet-L cosine similarity for speaker cloning):
 
 | System | WER (↓) | MER (↓) | WIL (↓) | WIP (↑) | Speaker Sim. (TitaNet-L, ↑) |
 |---|---:|---:|---:|---:|---:|
-| MMS-TTS-RON | 5.77% | 5.63% | 9.52% | 90.48% | — |
+| MMS-TTS-RON | 5.77% | 5.63% | 9.52% | 90.48% | N/A |
 | **F5-TTS-RO (input adapter, frozen base)** | **5.27%** | **5.15%** | **8.23%** | **91.77%** | **0.9013 ± 0.0319** |
 | F5-TTS (full fine-tune) | 3.62% | 3.52% | 5.39% | 96.92% | 0.7946 ± 0.0578 |
 
